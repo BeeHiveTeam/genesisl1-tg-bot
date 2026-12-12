@@ -29,7 +29,7 @@ class Monitor:
         alerts = []
         self.service(st, alerts)
         status = self.node.get_status()
-        self.rpc(st, alerts, status)
+        self.rpc(st, alerts, status, now)
         wrong = st["wrong_chain"]
         signing = None if wrong else self.node.get_signing()
         tombstoned = bool(st.get("tombstoned") or (signing and signing["tombstoned"]))
@@ -53,18 +53,27 @@ class Monitor:
             alerts.append(self.tr("a_restart") % start)
         st["active"], st["start"] = active, start
 
-    def rpc(self, st, alerts, status):
+    def rpc(self, st, alerts, status, now):
         endpoint = self.node.rpc_endpoint()
         dead = status is None
         # A failed request cannot clear a previously observed chain mismatch.
         wrong = st.get("wrong_chain") if dead else status.get("wrong_chain")
-        if (dead and not st.get("rpc_dead")) or (not dead and wrong and wrong != st.get("wrong_chain")):
+        if dead and not st.get("rpc_dead"):
             alerts.append(rpc_problem(self.tr, endpoint, self.cfg.chain_id, status))
+        elif not dead and wrong:
+            changed_network = wrong != st.get("wrong_chain") or st.get("rpc_dead")
+            last = st.get("wrong_chain_alert_at")
+            if changed_network or last is None or now - last >= 1800:
+                message = rpc_problem(self.tr, endpoint, self.cfg.chain_id, status)
+                alerts.append(message if changed_network else self.tr("a_reminder") + message)
+                st["wrong_chain_alert_at"] = now
         elif not dead and not wrong:
             if st.get("wrong_chain"):
                 alerts.append(self.tr("rpc_chain_ok") % (endpoint, self.cfg.chain_id))
             elif st.get("rpc_dead"):
                 alerts.append(self.tr("a_rpc_up") % endpoint)
+        if not wrong:
+            st.pop("wrong_chain_alert_at", None)
         st["rpc_dead"], st["wrong_chain"] = dead, wrong
 
     def sync(self, st, alerts, status):

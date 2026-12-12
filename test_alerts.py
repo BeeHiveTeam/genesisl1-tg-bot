@@ -123,7 +123,13 @@ class Alerts(unittest.TestCase):
         self.tick(100)
         self.node.get_status.side_effect = lambda: {'wrong_chain': 'other'}
         self.assertIn('other (expected test-chain)', self.tick(100))
-        self.assertEqual(self.tick(100, 3600), '')
+        self.state = self.saved
+        self.assertEqual(self.tick(100, 1799), '')
+        reminder = self.tick(100, 1)
+        self.assertIn('REMINDER', reminder)
+        self.assertIn('RPC localhost:27777 reports chain other (expected test-chain)', reminder)
+        self.assertEqual(self.tick(100, 1799), '')
+        self.assertIn('REMINDER', self.tick(100, 1))
         self.assertFalse(self.state['rpc_dead'])
         self.node.get_status.side_effect = lambda: None
         self.assertIn('not responding', self.tick(100))
@@ -135,6 +141,24 @@ class Alerts(unittest.TestCase):
         self.assertIn('RPC localhost:27777 not responding', self.tick(100))
         self.node.get_status.side_effect = lambda: {'wrong_chain': 'other'}
         self.assertNotIn('responding again', self.tick(100))
+
+    def test_rpc_mismatch_timer_restarts_after_outage_or_network_change(self):
+        healthy = self.node.get_status.side_effect
+        self.node.get_status.side_effect = lambda: {"wrong_chain": "first"}
+        self.assertNotIn("REMINDER", self.tick())
+        self.node.get_status.side_effect = lambda: {"wrong_chain": "second"}
+        changed = self.tick(seconds=1799)
+        self.assertIn("chain second", changed)
+        self.assertNotIn("REMINDER", changed)
+        self.assertEqual(self.tick(seconds=1), "")
+        self.node.get_status.side_effect = lambda: None
+        self.assertNotIn("chain second", self.tick(seconds=1800))
+        self.node.get_status.side_effect = lambda: {"wrong_chain": "second"}
+        self.assertIn("chain second", self.tick())
+        self.assertEqual(self.tick(seconds=1799), "")
+        self.node.get_status.side_effect = healthy
+        self.assertIn("expected chain test-chain again", self.tick())
+        self.assertEqual(self.tick(seconds=1800), "")
 
     def test_service_outage_reminder_recovery_and_restart(self):
         self.assertEqual(self.tick(), "")
